@@ -6,6 +6,7 @@
 // passwords are handled only by /api/auth/*, never by the data endpoint.
 // Regenerate this file whenever the frontend's db.ts changes.
 export const ALLOWED_STATEMENTS: ReadonlySet<string> = new Set([
+  `SELECT * FROM students WHERE id = ?`,
   `DELETE FROM ai_conversations WHERE id = ?`,
   `DELETE FROM assignments WHERE id = ?`,
   `DELETE FROM attendance_records WHERE id = ?`,

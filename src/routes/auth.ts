@@ -12,6 +12,16 @@ import {
 } from '../lib/http';
 import { hashPassword, iterationsFromEnv, verifyPassword as verifyPasswordHash } from '../lib/password';
 import { signJwt } from '../lib/jwt';
+
+function parseJsonArray(value: unknown): unknown[] {
+  if (typeof value !== 'string' || !value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 import { SESSION_COOKIE, clearedSessionCookie, sessionCookie } from '../lib/cookie';
 import { requireAuth } from '../middleware/auth';
 
@@ -132,6 +142,11 @@ async function register(request: Request, env: Env): Promise<Response> {
   const stageId = requireString(body.stageId, 'stageId', { min: 1, max: 60 });
   const gradeId = requireString(body.gradeId, 'gradeId', { min: 1, max: 60 });
   const bio = optionalString(body.bio, 'bio', 1000);
+  const avatarUrl = optionalString(body.avatarUrl, 'avatarUrl', 4000);
+  const avatarMeta = optionalString(body.avatarMeta, 'avatarMeta', 4000);
+  const paymentMethod = optionalString(body.paymentMethod, 'paymentMethod', 60);
+  const paymentReference = optionalString(body.paymentReference, 'paymentReference', 200);
+  const groupId = optionalString(body.groupId, 'groupId', 120);
 
   const existing = await env.DB.prepare('SELECT id FROM students WHERE phone = ?').bind(phone).first();
   if (existing) {
@@ -145,11 +160,17 @@ async function register(request: Request, env: Env): Promise<Response> {
 
   await env.DB.prepare(
     `INSERT INTO students (id, full_name, gender, phone, parent_phone, password_hash,
-      attendance_type, stage_id, grade_id, bio, account_status, subscription_paid,
+      attendance_type, stage_id, grade_id, bio, avatar_url, avatar_meta, payment_method,
+      payment_reference, group_id, account_status, subscription_paid,
       student_plan, joined_at, last_active_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 0, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 0, ?, ?, ?)`,
   )
-    .bind(id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId, bio, DEFAULT_STUDENT_PLAN, timestamp, timestamp)
+    .bind(
+      id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId,
+      bio, avatarUrl, avatarMeta, paymentMethod, paymentReference, groupId,
+      groupId ? JSON.stringify({ ...JSON.parse(DEFAULT_STUDENT_PLAN), selectedSlotIds: [groupId] }) : DEFAULT_STUDENT_PLAN,
+      timestamp, timestamp,
+    )
     .run();
 
   const row = await env.DB.prepare(`SELECT ${STUDENT_COLUMNS} FROM students WHERE id = ?`).bind(id).first();
@@ -257,19 +278,35 @@ async function adminLogin(request: Request, env: Env): Promise<Response> {
   const password = requireString(body.password, 'password', { min: 1, max: 200 }).trim();
 
   const row = await env.DB.prepare(
-    'SELECT id, password FROM platform_admins WHERE LOWER(username) = ? LIMIT 1',
+    'SELECT id, name, job_title, username, password, is_super_admin, permissions_json, permission_grants_json, created_at, updated_at FROM platform_admins WHERE LOWER(username) = ? LIMIT 1',
   )
     .bind(username)
-    .first<{ id: string; password: string }>();
+    .first<Record<string, any>>();
 
   if (!row || String(row.password) !== password) {
     throw new HttpError(401, 'invalid_credentials', 'بيانات الدخول غير صحيحة');
   }
 
   const session = await issueSession(env, String(row.id), 'admin');
-  return json({ token: session.token, expiresIn: session.maxAge }, 200, {
-    'Set-Cookie': session.setCookie,
-  });
+  return json(
+    {
+      token: session.token,
+      expiresIn: session.maxAge,
+      admin: {
+        id: String(row.id),
+        name: String(row.name ?? ''),
+        jobTitle: String(row.job_title ?? ''),
+        username: String(row.username ?? ''),
+        isSuperAdmin: Number(row.is_super_admin) === 1,
+        permissions: parseJsonArray(row.permissions_json),
+        permissionGrants: parseJsonArray(row.permission_grants_json),
+        createdAt: String(row.created_at ?? ''),
+        updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+      },
+    },
+    200,
+    { 'Set-Cookie': session.setCookie },
+  );
 }
 
 async function verifyGate(request: Request, env: Env): Promise<Response> {
@@ -285,24 +322,35 @@ async function verifyGate(request: Request, env: Env): Promise<Response> {
 }
 
 async function changePassword(request: Request, env: Env): Promise<Response> {
-  const user = await requireAuth(request, env, ['student']);
-  const body = await readJson<{ currentPassword?: unknown; newPassword?: unknown }>(request);
-  const currentPassword = requireString(body.currentPassword, 'currentPassword', { min: 1, max: 200 });
+  const user = await requireAuth(request, env, ['student', 'teacher', 'admin']);
+  const body = await readJson<{ currentPassword?: unknown; newPassword?: unknown; studentId?: unknown }>(request);
   const newPassword = requireString(body.newPassword, 'newPassword', { min: 8, max: 200 });
 
-  const row = await env.DB.prepare('SELECT password_hash FROM students WHERE id = ?')
-    .bind(user.id)
-    .first<{ password_hash: string }>();
-  if (!row) throw new HttpError(401, 'unauthenticated', 'Account no longer exists');
+  const isStaff = user.role === 'teacher' || user.role === 'admin';
+  const targetId = isStaff
+    ? (optionalString(body.studentId, 'studentId', 120) ?? user.id)
+    : user.id;
 
-  if (!(await verifyPasswordHash(currentPassword, String(row.password_hash)))) {
+  if (!isStaff && targetId !== user.id) {
+    throw new HttpError(403, 'forbidden', 'Students can only change their own password');
+  }
+
+  const row = await env.DB.prepare('SELECT password_hash FROM students WHERE id = ?')
+    .bind(targetId)
+    .first<{ password_hash: string }>();
+  if (!row) throw new HttpError(404, 'not_found', 'Account no longer exists');
+
+  // A student changing their own password through an active session does not
+  // have to repeat the old one; staff can reset without knowing it either.
+  const currentPassword = optionalString(body.currentPassword, 'currentPassword', 200);
+  if (!isStaff && currentPassword && !(await verifyPasswordHash(currentPassword, String(row.password_hash)))) {
     throw new HttpError(401, 'invalid_credentials', 'كلمة المرور الحالية غير صحيحة');
   }
 
   const iterations = iterationsFromEnv(env.PBKDF2_ITERATIONS);
   const next = await hashPassword(newPassword, iterations);
-  await env.DB.prepare('UPDATE students SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .bind(next, nowIso(), user.id)
+  await env.DB.prepare('UPDATE students SET password_hash = ? WHERE id = ?')
+    .bind(next, targetId)
     .run();
 
   return json({ ok: true });
