@@ -1,0 +1,222 @@
+import type { Env } from '../types';
+import {
+  HttpError,
+  json,
+  newId,
+  nowIso,
+  optionalString,
+  readJson,
+  requireOneOf,
+  requirePhone,
+  requireString,
+} from '../lib/http';
+import { hashPassword, iterationsFromEnv, verifyPassword } from '../lib/password';
+import { signJwt } from '../lib/jwt';
+import { SESSION_COOKIE, clearedSessionCookie, sessionCookie } from '../lib/cookie';
+import { requireAuth } from '../middleware/auth';
+
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+const LOGIN_ATTEMPT_LIMIT = 10;
+const LOGIN_ATTEMPT_WINDOW_SECONDS = 60 * 15;
+
+const DEFAULT_STUDENT_PLAN = JSON.stringify({
+  isCompleted: false,
+  weeklySessionsCount: 1,
+  selectedSlotIds: [],
+  weeklySchedule: [],
+});
+
+const STUDENT_COLUMNS = `id, full_name, gender, phone, parent_phone, attendance_type,
+  stage_id, grade_id, avatar_url, avatar_meta, bio, account_status, subscription_paid,
+  payment_method, payment_reference, privacy_settings, student_plan, joined_at, last_active_at`;
+
+export interface StudentDto {
+  id: string;
+  fullName: string;
+  gender: string;
+  phone: string;
+  parentPhone: string;
+  attendanceType: string;
+  stageId: string;
+  gradeId: string;
+  avatarUrl: string | null;
+  avatarMeta: string | null;
+  bio: string | null;
+  accountStatus: string;
+  subscriptionPaid: boolean;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  privacySettings: unknown;
+  studentPlan: unknown;
+  joinedAt: string;
+  lastActiveAt: string;
+}
+
+function parseJsonColumn(value: unknown): unknown {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+export function toStudentDto(row: Record<string, any>): StudentDto {
+  return {
+    id: String(row.id),
+    fullName: String(row.full_name),
+    gender: String(row.gender),
+    phone: String(row.phone),
+    parentPhone: String(row.parent_phone),
+    attendanceType: String(row.attendance_type),
+    stageId: String(row.stage_id),
+    gradeId: String(row.grade_id),
+    avatarUrl: row.avatar_url ?? null,
+    avatarMeta: row.avatar_meta ?? null,
+    bio: row.bio ?? null,
+    accountStatus: String(row.account_status),
+    subscriptionPaid: Number(row.subscription_paid) === 1,
+    paymentMethod: row.payment_method ?? null,
+    paymentReference: row.payment_reference ?? null,
+    privacySettings: parseJsonColumn(row.privacy_settings),
+    studentPlan: parseJsonColumn(row.student_plan),
+    joinedAt: String(row.joined_at),
+    lastActiveAt: String(row.last_active_at),
+  };
+}
+
+function secretFor(env: Env): string {
+  if (!env.JWT_SECRET) throw new HttpError(500, 'server_misconfigured', 'JWT_SECRET is not set');
+  return env.JWT_SECRET;
+}
+
+async function issueSession(
+  env: Env,
+  studentId: string,
+  role: 'student' | 'teacher' | 'admin' = 'student',
+): Promise<{ setCookie: string; maxAge: number }> {
+  const { token } = await signJwt({ sub: studentId, role }, secretFor(env), SESSION_TTL_SECONDS);
+  return { setCookie: sessionCookie(token, SESSION_TTL_SECONDS, true), maxAge: SESSION_TTL_SECONDS };
+}
+
+async function checkLoginRateLimit(env: Env, phone: string): Promise<void> {
+  const attempts = Number((await env.KV.get(`rl:login:${phone}`)) || 0);
+  if (attempts >= LOGIN_ATTEMPT_LIMIT) {
+    throw new HttpError(429, 'too_many_attempts', 'Too many failed attempts. Try again later.');
+  }
+}
+
+async function recordLoginFailure(env: Env, phone: string): Promise<void> {
+  const key = `rl:login:${phone}`;
+  const attempts = Number((await env.KV.get(key)) || 0) + 1;
+  await env.KV.put(key, String(attempts), { expirationTtl: LOGIN_ATTEMPT_WINDOW_SECONDS });
+}
+
+async function clearLoginFailures(env: Env, phone: string): Promise<void> {
+  await env.KV.delete(`rl:login:${phone}`);
+}
+
+async function register(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request);
+
+  const fullName = requireString(body.fullName, 'fullName', { min: 3, max: 120 });
+  const gender = requireOneOf(body.gender, 'gender', ['male', 'female'] as const);
+  const phone = requirePhone(body.phone, 'phone');
+  const parentPhone = requirePhone(body.parentPhone, 'parentPhone');
+  const password = requireString(body.password, 'password', { min: 8, max: 200 });
+  const attendanceType = requireOneOf(body.attendanceType, 'attendanceType', ['in_person', 'online_only'] as const);
+  const stageId = requireString(body.stageId, 'stageId', { min: 1, max: 60 });
+  const gradeId = requireString(body.gradeId, 'gradeId', { min: 1, max: 60 });
+  const bio = optionalString(body.bio, 'bio', 1000);
+
+  const existing = await env.DB.prepare('SELECT id FROM students WHERE phone = ?').bind(phone).first();
+  if (existing) {
+    throw new HttpError(409, 'phone_taken', 'This phone number is already registered');
+  }
+
+  const iterations = iterationsFromEnv(env.PBKDF2_ITERATIONS);
+  const passwordHash = await hashPassword(password, iterations);
+  const id = newId('stu');
+  const timestamp = nowIso();
+
+  await env.DB.prepare(
+    `INSERT INTO students (id, full_name, gender, phone, parent_phone, password_hash,
+      attendance_type, stage_id, grade_id, bio, account_status, subscription_paid,
+      student_plan, joined_at, last_active_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 0, ?, ?, ?)`,
+  )
+    .bind(id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId, bio, DEFAULT_STUDENT_PLAN, timestamp, timestamp)
+    .run();
+
+  const row = await env.DB.prepare(`SELECT ${STUDENT_COLUMNS} FROM students WHERE id = ?`).bind(id).first();
+  const session = await issueSession(env, id);
+
+  return json({ student: toStudentDto(row as Record<string, any>) }, 201, { 'Set-Cookie': session.setCookie });
+}
+
+async function login(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request);
+  const phone = requirePhone(body.phone, 'phone');
+  const password = requireString(body.password, 'password', { min: 1, max: 200 });
+
+  await checkLoginRateLimit(env, phone);
+
+  const row = await env.DB.prepare(
+    `SELECT ${STUDENT_COLUMNS}, password_hash FROM students WHERE phone = ?`,
+  )
+    .bind(phone)
+    .first<Record<string, any>>();
+
+  // Hash anyway when the account is missing so response timing does not reveal
+  // whether a phone number is registered.
+  const storedHash = row?.password_hash ?? `pbkdf2-sha256$25000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`;
+  const passwordMatches = await verifyPassword(password, String(storedHash));
+
+  if (!row || !passwordMatches) {
+    await recordLoginFailure(env, phone);
+    throw new HttpError(401, 'invalid_credentials', 'Phone number or password is incorrect');
+  }
+
+  if (row.account_status === 'rejected') {
+    throw new HttpError(403, 'account_blocked', 'This account has been blocked by the platform');
+  }
+
+  await clearLoginFailures(env, phone);
+
+  const timestamp = nowIso();
+  await env.DB.prepare('UPDATE students SET last_active_at = ? WHERE id = ?').bind(timestamp, row.id).run();
+  row.last_active_at = timestamp;
+
+  const session = await issueSession(env, String(row.id));
+  return json({ student: toStudentDto(row) }, 200, { 'Set-Cookie': session.setCookie });
+}
+
+async function logout(request: Request, env: Env): Promise<Response> {
+  const user = await requireAuth(request, env);
+  // Revoke this specific token for the rest of its lifetime.
+  await env.KV.put(`revoked:${user.jti}`, '1', { expirationTtl: SESSION_TTL_SECONDS });
+  return json({ ok: true }, 200, { 'Set-Cookie': clearedSessionCookie(true) });
+}
+
+async function me(request: Request, env: Env): Promise<Response> {
+  const user = await requireAuth(request, env, ['student']);
+  const row = await env.DB.prepare(`SELECT ${STUDENT_COLUMNS} FROM students WHERE id = ?`)
+    .bind(user.id)
+    .first();
+  if (!row) throw new HttpError(401, 'unauthenticated', 'Account no longer exists');
+  return json({ student: toStudentDto(row as Record<string, any>) });
+}
+
+export async function handleAuth(request: Request, env: Env, path: string): Promise<Response> {
+  const method = request.method;
+  const route = path.replace(/^\/api\/auth/, '') || '/';
+
+  if (route === '/register' && method === 'POST') return register(request, env);
+  if (route === '/login' && method === 'POST') return login(request, env);
+  if (route === '/logout' && method === 'POST') return logout(request, env);
+  if (route === '/me' && method === 'GET') return me(request, env);
+
+  throw new HttpError(404, 'not_found', `No auth route for ${method} ${path}`);
+}
+
+export { SESSION_COOKIE };

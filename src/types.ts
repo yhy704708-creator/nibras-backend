@@ -1,0 +1,26 @@
+export interface Env {
+  DB: D1Database;
+  KV: KVNamespace;
+  ENVIRONMENT?: string;
+  JWT_SECRET?: string;
+  PBKDF2_ITERATIONS?: string;
+  ALLOWED_ORIGINS?: string;
+  AI_FALLBACK_URL?: string;
+  AI_FALLBACK_MODEL?: string;
+}
+
+export type Role = 'student' | 'teacher' | 'admin';
+
+export interface SessionClaims {
+  sub: string;
+  role: Role;
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+export interface AuthedUser {
+  id: string;
+  role: Role;
+  jti: string;
+}

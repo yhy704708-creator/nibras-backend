@@ -1,0 +1,29 @@
+name = "nibras-api"
+main = "src/index.ts"
+compatibility_date = "2025-10-11"
+workers_dev = true
+
+# Bindings are named exactly DB (D1) and KV (KV), as agreed.
+[[d1_databases]]
+binding = "DB"
+database_name = "nibras"
+database_id = "PASTE_D1_DATABASE_ID_HERE"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "PASTE_KV_NAMESPACE_ID_HERE"
+
+[vars]
+ENVIRONMENT = "production"
+# PBKDF2 work factor. 10000 keeps login inside the 10 ms CPU budget of the free
+# plan. On Workers Paid raise this to 100000 (stronger hashing, no CPU worry).
+PBKDF2_ITERATIONS = "10000"
+# Origins allowed to call this API with credentials (the Pages frontend).
+ALLOWED_ORIGINS = "https://core.kz.ci,https://app.core.kz.ci,http://localhost:5173,http://localhost:3000"
+# Existing AI endpoint, kept as the fallback. Exposed to the frontend via /api/config.
+AI_FALLBACK_URL = "https://fragrant-mouse-e9f8.de8l9av9l.workers.dev"
+AI_FALLBACK_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
+
+# Secrets (set with `wrangler secret put`, never committed):
+#   JWT_SECRET   random 32+ bytes
