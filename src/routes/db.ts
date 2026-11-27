@@ -37,6 +37,52 @@ async function optionalUser(request: Request, env: Env): Promise<AuthedUser | nu
   }
 }
 
+type DbRole = 'student' | 'teacher' | 'admin';
+const STAFF: DbRole[] = ['teacher', 'admin'];
+
+/**
+ * Who may read or write each privileged table. Without this a signed-in student
+ * could add themselves to platform_admins and log into the admin dashboard.
+ */
+const TABLE_RULES: Record<string, { read?: DbRole[]; write?: DbRole[] }> = {
+  platform_admins: { read: ['admin'], write: ['admin'] },
+  teacher_account: { read: STAFF, write: STAFF },
+  platform_settings: { write: STAFF },
+  class_groups: { write: STAFF },
+  sessions: { write: STAFF },
+  assignments: { write: STAFF },
+  exams: { write: STAFF },
+  trainings: { write: STAFF },
+  session_slots: { write: STAFF },
+  teacher_messages: { write: STAFF },
+};
+
+function targetTable(statement: string): { table: string; write: boolean } | null {
+  const patterns: Array<[RegExp, boolean]> = [
+    [/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-z_]+)/i, true],
+    [/^\s*UPDATE\s+([a-z_]+)/i, true],
+    [/^\s*DELETE\s+FROM\s+([a-z_]+)/i, true],
+    [/\bFROM\s+([a-z_]+)/i, false],
+  ];
+  for (const [pattern, write] of patterns) {
+    const match = statement.match(pattern);
+    if (match) return { table: match[1].toLowerCase(), write };
+  }
+  return null;
+}
+
+function assertTableAllowed(statement: string, role: DbRole | null): void {
+  const target = targetTable(statement);
+  if (!target) return;
+  const rule = TABLE_RULES[target.table];
+  if (!rule) return;
+  const allowed = target.write ? rule.write : rule.read;
+  if (!allowed) return;
+  if (!role || !allowed.includes(role)) {
+    throw new HttpError(403, 'forbidden', 'You do not have access to this data');
+  }
+}
+
 export async function handleDb(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Use POST');
 
@@ -65,6 +111,8 @@ export async function handleDb(request: Request, env: Env): Promise<Response> {
   if (!user && !isPublic(statement)) {
     throw new HttpError(401, 'unauthenticated', 'Sign in to read this data');
   }
+
+  assertTableAllowed(statement, (user?.role as DbRole) ?? null);
 
   // A student may only reference their own record, never another student's id.
   if (user?.role === 'student') {
