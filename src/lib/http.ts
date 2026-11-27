@@ -51,7 +51,8 @@ export function corsHeaders(request: Request, env: Env): Headers {
   // survive the preflight. Anything the caller actually asks for is echoed back.
   const requested = request.headers.get('Access-Control-Request-Headers');
   headers.set('Access-Control-Allow-Headers', requested && requested.trim() ? requested : 'Content-Type, Authorization');
-  headers.set('Access-Control-Max-Age', '86400');
+  // Kept short: a long cache would keep an outdated preflight in browsers for a day.
+  headers.set('Access-Control-Max-Age', '600');
   return headers;
 }
 
