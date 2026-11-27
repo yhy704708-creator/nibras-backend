@@ -176,3 +176,47 @@ describe('CORS', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 });
+
+describe('bearer tokens (for an API on a different site)', () => {
+  it('returns a token on login and accepts it without a cookie', async () => {
+    const payload = validBody();
+    await post('/api/auth/register', payload);
+    const login = await post('/api/auth/login', { phone: payload.phone, password: payload.password });
+    const body = (await login.json()) as any;
+
+    expect(typeof body.token).toBe('string');
+    expect(body.token.split('.')).toHaveLength(3);
+    expect(body.expiresIn).toBeGreaterThan(0);
+
+    const me = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${body.token}` },
+    });
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as any).student.phone).toBe(payload.phone);
+  });
+
+  it('rejects a forged bearer token', async () => {
+    const res = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { Authorization: 'Bearer not.a.real-token' },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('revokes a bearer token on logout', async () => {
+    const payload = validBody();
+    await post('/api/auth/register', payload);
+    const login = await post('/api/auth/login', { phone: payload.phone, password: payload.password });
+    const { token } = (await login.json()) as any;
+
+    const logout = await SELF.fetch(`${BASE}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(logout.status).toBe(200);
+
+    const after = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(after.status).toBe(401);
+  });
+});

@@ -94,9 +94,13 @@ async function issueSession(
   env: Env,
   studentId: string,
   role: 'student' | 'teacher' | 'admin' = 'student',
-): Promise<{ setCookie: string; maxAge: number }> {
+): Promise<{ token: string; setCookie: string; maxAge: number }> {
   const { token } = await signJwt({ sub: studentId, role }, secretFor(env), SESSION_TTL_SECONDS);
-  return { setCookie: sessionCookie(token, SESSION_TTL_SECONDS, true), maxAge: SESSION_TTL_SECONDS };
+  return {
+    token,
+    setCookie: sessionCookie(token, SESSION_TTL_SECONDS, true),
+    maxAge: SESSION_TTL_SECONDS,
+  };
 }
 
 async function checkLoginRateLimit(env: Env, phone: string): Promise<void> {
@@ -151,7 +155,13 @@ async function register(request: Request, env: Env): Promise<Response> {
   const row = await env.DB.prepare(`SELECT ${STUDENT_COLUMNS} FROM students WHERE id = ?`).bind(id).first();
   const session = await issueSession(env, id);
 
-  return json({ student: toStudentDto(row as Record<string, any>) }, 201, { 'Set-Cookie': session.setCookie });
+  // The token is returned in the body as well as the cookie so the frontend can
+  // use `Authorization: Bearer` when the API is on a different site.
+  return json(
+    { student: toStudentDto(row as Record<string, any>), token: session.token, expiresIn: session.maxAge },
+    201,
+    { 'Set-Cookie': session.setCookie },
+  );
 }
 
 async function login(request: Request, env: Env): Promise<Response> {
@@ -188,7 +198,11 @@ async function login(request: Request, env: Env): Promise<Response> {
   row.last_active_at = timestamp;
 
   const session = await issueSession(env, String(row.id));
-  return json({ student: toStudentDto(row) }, 200, { 'Set-Cookie': session.setCookie });
+  return json(
+    { student: toStudentDto(row), token: session.token, expiresIn: session.maxAge },
+    200,
+    { 'Set-Cookie': session.setCookie },
+  );
 }
 
 async function logout(request: Request, env: Env): Promise<Response> {

@@ -1,18 +1,18 @@
 import type { AuthedUser, Env, Role } from '../types';
 import { HttpError } from '../lib/http';
-import { readSessionCookie } from '../lib/cookie';
+import { readToken } from '../lib/token';
 import { verifyJwt } from '../lib/jwt';
 
 export async function requireAuth(request: Request, env: Env, roles?: Role[]): Promise<AuthedUser> {
   const secret = env.JWT_SECRET;
   if (!secret) throw new HttpError(500, 'server_misconfigured', 'JWT_SECRET is not set');
 
-  const token = readSessionCookie(request);
-  if (!token) throw new HttpError(401, 'unauthenticated', 'No session cookie');
+  const credentials = readToken(request);
+  if (!credentials) throw new HttpError(401, 'unauthenticated', 'No session token');
 
   let claims;
   try {
-    claims = await verifyJwt(token, secret);
+    claims = await verifyJwt(credentials.token, secret);
   } catch {
     throw new HttpError(401, 'unauthenticated', 'Session is invalid or expired');
   }

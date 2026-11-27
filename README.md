@@ -5,6 +5,20 @@ Cloudflare Worker serving the API for the **النبراس** platform.
 The frontend stays a static site on Cloudflare Pages. Only real API calls reach
 this Worker, so page loads never consume the request budget.
 
+## Session transport
+
+The same signed token works two ways, so the API is usable before the custom
+domain exists:
+
+- `Authorization: Bearer <token>` — the frontend stores it and sends it. Needed
+  whenever the frontend and the API are on different sites, such as a
+  workers.dev host, because browsers drop cookies on cross-site requests.
+- httpOnly `__Host-nibras_session` cookie — used once both hosts share a domain.
+  The token never touches JavaScript.
+
+`POST /api/auth/login` and `/register` return `{ student, token, expiresIn }` and
+also set the cookie, so the frontend can pick either.
+
 ## Bindings
 
 | Binding | Service | Purpose |
