@@ -80,6 +80,15 @@ export async function handleDb(request: Request, env: Env): Promise<Response> {
   const result = await bound.all<Record<string, unknown>>();
   let rows = result.results ?? [];
 
+  // A student may read their own row, but never the stored password hash.
+  rows = rows.map((row) => {
+    if (row && typeof row === 'object' && 'password_hash' in (row as any)) {
+      const { password_hash, ...rest } = row as Record<string, unknown>;
+      return rest;
+    }
+    return row;
+  });
+
   const maySeeSecrets = user?.role === 'teacher' || user?.role === 'admin';
   if (!maySeeSecrets && /\bplatform_settings\b/.test(statement)) {
     rows = rows.filter((row) => !SENSITIVE_SETTING_KEYS.has(String((row as any).key ?? '')));

@@ -70,6 +70,15 @@ describe('data endpoint', () => {
     expect(res.status).toBe(403);
   });
 
+  it('never returns a password hash to the browser', async () => {
+    const { token, id } = await signUp('01000000097');
+    const res = await run('SELECT * FROM students WHERE id = ?', [id], token);
+    expect(res.status).toBe(200);
+    const rows = ((await res.json()) as any).rows;
+    expect(rows[0].password_hash).toBeUndefined();
+    expect(rows[0].phone).toBe('01000000097');
+  });
+
   it('never exposes the teacher password or the gate code', async () => {
     await env.DB.prepare('INSERT INTO platform_settings (key, value) VALUES (?, ?)')
       .bind('teacher_password', 'super-secret')
