@@ -10,7 +10,7 @@ import {
   requirePhone,
   requireString,
 } from '../lib/http';
-import { hashPassword, iterationsFromEnv, verifyPassword } from '../lib/password';
+import { hashPassword, iterationsFromEnv, verifyPassword as verifyPasswordHash } from '../lib/password';
 import { signJwt } from '../lib/jwt';
 import { SESSION_COOKIE, clearedSessionCookie, sessionCookie } from '../lib/cookie';
 import { requireAuth } from '../middleware/auth';
@@ -180,7 +180,7 @@ async function login(request: Request, env: Env): Promise<Response> {
   // Hash anyway when the account is missing so response timing does not reveal
   // whether a phone number is registered.
   const storedHash = row?.password_hash ?? `pbkdf2-sha256$25000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`;
-  const passwordMatches = await verifyPassword(password, String(storedHash));
+  const passwordMatches = await verifyPasswordHash(password, String(storedHash));
 
   if (!row || !passwordMatches) {
     await recordLoginFailure(env, phone);
@@ -221,6 +221,106 @@ async function me(request: Request, env: Env): Promise<Response> {
   return json({ student: toStudentDto(row as Record<string, any>) });
 }
 
+
+/**
+ * The teacher, the staff account and the gate code still live as plain values in
+ * platform_settings / platform_admins, exactly as the old frontend wrote them.
+ * These endpoints check them server side and hand back a signed token, so the
+ * browser no longer decides whether a password was correct.
+ */
+async function staffLogin(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<{ password?: unknown }>(request);
+  const password = requireString(body.password, 'password', { min: 1, max: 200 }).trim();
+
+  const direct = await env.DB.prepare('SELECT id FROM teacher_account WHERE password = ? LIMIT 1')
+    .bind(password)
+    .first();
+  const viaSetting = await env.DB.prepare(
+    'SELECT key FROM platform_settings WHERE key = ? AND value = ? LIMIT 1',
+  )
+    .bind('teacher_password', password)
+    .first();
+
+  if (!direct && !viaSetting) {
+    throw new HttpError(401, 'invalid_credentials', 'كلمة المرور غير صحيحة');
+  }
+
+  const session = await issueSession(env, 'teacher', 'teacher');
+  return json({ token: session.token, expiresIn: session.maxAge }, 200, {
+    'Set-Cookie': session.setCookie,
+  });
+}
+
+async function adminLogin(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<{ username?: unknown; password?: unknown }>(request);
+  const username = requireString(body.username, 'username', { min: 1, max: 120 }).trim().toLowerCase();
+  const password = requireString(body.password, 'password', { min: 1, max: 200 }).trim();
+
+  const row = await env.DB.prepare(
+    'SELECT id, password FROM platform_admins WHERE LOWER(username) = ? LIMIT 1',
+  )
+    .bind(username)
+    .first<{ id: string; password: string }>();
+
+  if (!row || String(row.password) !== password) {
+    throw new HttpError(401, 'invalid_credentials', 'بيانات الدخول غير صحيحة');
+  }
+
+  const session = await issueSession(env, String(row.id), 'admin');
+  return json({ token: session.token, expiresIn: session.maxAge }, 200, {
+    'Set-Cookie': session.setCookie,
+  });
+}
+
+async function verifyGate(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<{ code?: unknown }>(request);
+  const code = requireString(body.code, 'code', { min: 1, max: 60 }).trim();
+
+  const row = await env.DB.prepare('SELECT value FROM platform_settings WHERE key = ? LIMIT 1')
+    .bind('gate_security_code')
+    .first<{ value: string }>();
+
+  const expected = row?.value ? String(row.value).trim() : '123456';
+  return json({ ok: expected === code });
+}
+
+async function changePassword(request: Request, env: Env): Promise<Response> {
+  const user = await requireAuth(request, env, ['student']);
+  const body = await readJson<{ currentPassword?: unknown; newPassword?: unknown }>(request);
+  const currentPassword = requireString(body.currentPassword, 'currentPassword', { min: 1, max: 200 });
+  const newPassword = requireString(body.newPassword, 'newPassword', { min: 8, max: 200 });
+
+  const row = await env.DB.prepare('SELECT password_hash FROM students WHERE id = ?')
+    .bind(user.id)
+    .first<{ password_hash: string }>();
+  if (!row) throw new HttpError(401, 'unauthenticated', 'Account no longer exists');
+
+  if (!(await verifyPasswordHash(currentPassword, String(row.password_hash)))) {
+    throw new HttpError(401, 'invalid_credentials', 'كلمة المرور الحالية غير صحيحة');
+  }
+
+  const iterations = iterationsFromEnv(env.PBKDF2_ITERATIONS);
+  const next = await hashPassword(newPassword, iterations);
+  await env.DB.prepare('UPDATE students SET password_hash = ?, updated_at = ? WHERE id = ?')
+    .bind(next, nowIso(), user.id)
+    .run();
+
+  return json({ ok: true });
+}
+
+async function checkStudentPassword(request: Request, env: Env): Promise<Response> {
+  const user = await requireAuth(request, env, ['student']);
+  const body = await readJson<{ password?: unknown }>(request);
+  const password = requireString(body.password, 'password', { min: 1, max: 200 }).trim();
+
+  const row = await env.DB.prepare('SELECT password_hash FROM students WHERE id = ?')
+    .bind(user.id)
+    .first<{ password_hash: string }>();
+  if (!row) throw new HttpError(401, 'unauthenticated', 'Account no longer exists');
+
+  return json({ ok: await verifyPasswordHash(password, String(row.password_hash)) });
+}
+
 export async function handleAuth(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   const route = path.replace(/^\/api\/auth/, '') || '/';
@@ -229,6 +329,11 @@ export async function handleAuth(request: Request, env: Env, path: string): Prom
   if (route === '/login' && method === 'POST') return login(request, env);
   if (route === '/logout' && method === 'POST') return logout(request, env);
   if (route === '/me' && method === 'GET') return me(request, env);
+  if (route === '/staff-login' && method === 'POST') return staffLogin(request, env);
+  if (route === '/admin-login' && method === 'POST') return adminLogin(request, env);
+  if (route === '/gate' && method === 'POST') return verifyGate(request, env);
+  if (route === '/verify-password' && method === 'POST') return checkStudentPassword(request, env);
+  if (route === '/change-password' && method === 'POST') return changePassword(request, env);
 
   throw new HttpError(404, 'not_found', `No auth route for ${method} ${path}`);
 }

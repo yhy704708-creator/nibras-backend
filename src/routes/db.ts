@@ -1,0 +1,89 @@
+import type { AuthedUser, Env, Role } from '../types';
+import { HttpError, json, readJson } from '../lib/http';
+import { verifyJwt } from '../lib/jwt';
+import { readToken } from '../lib/token';
+import { ALLOWED_STATEMENTS } from '../data/statements';
+
+/**
+ * The single data endpoint for the frontend.
+ *
+ * The browser still sends the statement it wants, but it can only pick from
+ * ALLOWED_STATEMENTS — the exact list of statements the app already uses. That
+ * removes the old hole where any visitor could run arbitrary SQL, while keeping
+ * the frontend's data layer unchanged.
+ */
+
+const SENSITIVE_SETTING_KEYS = new Set(['teacher_password', 'gate_security_code']);
+const STUDENT_ID_PATTERN = /^stu_[0-9a-f]{32}$/;
+
+function normalize(sql: string): string {
+  return sql.replace(/\s+/g, ' ').trim();
+}
+
+/** Statements a visitor may run before signing in. */
+function isPublic(statement: string): boolean {
+  return statement.startsWith('SELECT') && /\bFROM platform_settings\b/.test(statement);
+}
+
+async function optionalUser(request: Request, env: Env): Promise<AuthedUser | null> {
+  const credentials = readToken(request);
+  if (!credentials || !env.JWT_SECRET) return null;
+  try {
+    const claims = await verifyJwt(credentials.token, env.JWT_SECRET);
+    if (await env.KV.get(`revoked:${claims.jti}`)) return null;
+    return { id: claims.sub, role: claims.role as Role, jti: claims.jti };
+  } catch {
+    return null;
+  }
+}
+
+export async function handleDb(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Use POST');
+
+  const body = await readJson<{ sql?: unknown; args?: unknown }>(request);
+  if (typeof body.sql !== 'string') throw new HttpError(422, 'validation_error', 'sql must be a string');
+
+  const statement = normalize(body.sql);
+  if (!ALLOWED_STATEMENTS.has(statement)) {
+    throw new HttpError(400, 'statement_not_allowed', 'This statement is not part of the application');
+  }
+
+  const rawArgs = Array.isArray(body.args) ? body.args : [];
+  if (rawArgs.length > 40) throw new HttpError(422, 'validation_error', 'Too many parameters');
+
+  const args = rawArgs.map((value) => {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number' || typeof value === 'boolean') return Number(value);
+    if (typeof value === 'string') {
+      if (value.length > 200_000) throw new HttpError(422, 'validation_error', 'Parameter too large');
+      return value;
+    }
+    throw new HttpError(422, 'validation_error', 'Parameters must be strings, numbers or null');
+  });
+
+  const user = await optionalUser(request, env);
+  if (!user && !isPublic(statement)) {
+    throw new HttpError(401, 'unauthenticated', 'Sign in to read this data');
+  }
+
+  // A student may only reference their own record, never another student's id.
+  if (user?.role === 'student') {
+    for (const value of args) {
+      if (typeof value === 'string' && STUDENT_ID_PATTERN.test(value) && value !== user.id) {
+        throw new HttpError(403, 'forbidden', 'Students cannot act on another student');
+      }
+    }
+  }
+
+  const prepared = env.DB.prepare(statement);
+  const bound = args.length ? prepared.bind(...args) : prepared;
+  const result = await bound.all<Record<string, unknown>>();
+  let rows = result.results ?? [];
+
+  const maySeeSecrets = user?.role === 'teacher' || user?.role === 'admin';
+  if (!maySeeSecrets && /\bplatform_settings\b/.test(statement)) {
+    rows = rows.filter((row) => !SENSITIVE_SETTING_KEYS.has(String((row as any).key ?? '')));
+  }
+
+  return json({ rows, changes: result.meta?.changes ?? 0 });
+}
