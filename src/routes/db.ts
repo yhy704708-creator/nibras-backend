@@ -57,6 +57,18 @@ const TABLE_RULES: Record<string, { read?: DbRole[]; write?: DbRole[] }> = {
   teacher_messages: { write: STAFF },
 };
 
+/** Tables where a student may only ever see their own rows. */
+const SELF_SCOPED_TABLES = new Set([
+  'students',
+  'student_session_progress',
+  'student_assignments',
+  'student_training_progress',
+  'exam_results',
+  'attendance_records',
+  'ai_conversations',
+  'payment_requests',
+]);
+
 function targetTable(statement: string): { table: string; write: boolean } | null {
   const patterns: Array<[RegExp, boolean]> = [
     [/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-z_]+)/i, true],
@@ -127,6 +139,18 @@ export async function handleDb(request: Request, env: Env): Promise<Response> {
   const bound = args.length ? prepared.bind(...args) : prepared;
   const result = await bound.all<Record<string, unknown>>();
   let rows = result.results ?? [];
+
+  // Listing a table without a parameter would otherwise hand a student every
+  // other student's phone number, payments and attendance.
+  if (user?.role === 'student') {
+    const target = targetTable(statement);
+    if (target && SELF_SCOPED_TABLES.has(target.table)) {
+      rows = rows.filter((row) => {
+        const value = (row as any)?.student_id ?? (target.table === 'students' ? (row as any)?.id : undefined);
+        return value === undefined || value === null || String(value) === user.id;
+      });
+    }
+  }
 
   // A student may read their own row, but never the stored password hash.
   rows = rows.map((row) => {

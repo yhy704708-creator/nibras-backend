@@ -81,3 +81,39 @@ describe('a student cannot reach staff data', () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe('a student only sees their own records', () => {
+  const LIST_STUDENTS =
+    'SELECT id, full_name, gender, phone, parent_phone, attendance_type, stage_id, grade_id, avatar_url, avatar_meta, bio, account_status, subscription_paid, payment_method, payment_reference, privacy_settings, student_plan, joined_at, last_active_at, group_id FROM students ORDER BY rowid DESC';
+
+  it('cannot list every student', async () => {
+    await register('01000000601');
+    await register('01000000602');
+    const token = await register('01000000603');
+    const res = await db(token, LIST_STUDENTS);
+    expect(res.status).toBe(200);
+    const rows = ((await res.json()) as any).rows as Array<{ phone: string }>;
+    expect(rows.length).toBe(1);
+    expect(rows[0].phone).toBe('01000000603');
+  });
+
+  it('cannot list every payment request', async () => {
+    const token = await register('01000000604');
+    const res = await db(token, 'SELECT * FROM payment_requests ORDER BY rowid DESC');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).rows).toEqual([]);
+  });
+
+  it('cannot list every attendance record', async () => {
+    const token = await register('01000000605');
+    const res = await db(token, 'SELECT * FROM attendance_records ORDER BY rowid DESC');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).rows).toEqual([]);
+  });
+
+  it('still shows other students the shared forum', async () => {
+    const token = await register('01000000606');
+    const res = await db(token, 'SELECT * FROM forum_posts WHERE grade_id = ? ORDER BY is_pinned DESC, rowid DESC', ['sec-3']);
+    expect(res.status).toBe(200);
+  });
+});
