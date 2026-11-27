@@ -163,11 +163,12 @@ async function register(request: Request, env: Env): Promise<Response> {
       attendance_type, stage_id, grade_id, bio, avatar_url, avatar_meta, payment_method,
       payment_reference, group_id, account_status, subscription_paid,
       student_plan, joined_at, last_active_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 0, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
   )
     .bind(
       id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId,
       bio, avatarUrl, avatarMeta, paymentMethod, paymentReference, groupId,
+      autoApprovesStudents(env) ? 'active' : 'pending_approval',
       groupId ? JSON.stringify({ ...JSON.parse(DEFAULT_STUDENT_PLAN), selectedSlotIds: [groupId] }) : DEFAULT_STUDENT_PLAN,
       timestamp, timestamp,
     )
@@ -183,6 +184,14 @@ async function register(request: Request, env: Env): Promise<Response> {
     201,
     { 'Set-Cookie': session.setCookie },
   );
+}
+
+/**
+ * While the teacher has no approval screen, new students can go straight in.
+ * Set AUTO_APPROVE_STUDENTS to "false" to restore the review queue.
+ */
+function autoApprovesStudents(env: Env): boolean {
+  return String(env.AUTO_APPROVE_STUDENTS ?? 'true').toLowerCase() !== 'false';
 }
 
 async function login(request: Request, env: Env): Promise<Response> {
@@ -213,6 +222,11 @@ async function login(request: Request, env: Env): Promise<Response> {
   }
 
   await clearLoginFailures(env, phone);
+
+  if (row.account_status === 'pending_approval' && autoApprovesStudents(env)) {
+    await env.DB.prepare("UPDATE students SET account_status = 'active' WHERE id = ?").bind(row.id).run();
+    row.account_status = 'active';
+  }
 
   const timestamp = nowIso();
   await env.DB.prepare('UPDATE students SET last_active_at = ? WHERE id = ?').bind(timestamp, row.id).run();

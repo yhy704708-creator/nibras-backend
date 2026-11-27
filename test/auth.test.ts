@@ -67,7 +67,7 @@ describe('registration', () => {
 
     const body = (await res.json()) as any;
     expect(body.student.phone).toBe(payload.phone);
-    expect(body.student.accountStatus).toBe('pending_approval');
+    expect(body.student.accountStatus).toBe('active');
     expect(body.student.studentPlan).toMatchObject({ weeklySessionsCount: 1 });
 
     const setCookie = res.headers.get('Set-Cookie') || '';

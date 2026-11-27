@@ -37,6 +37,24 @@ async function apply(env: Env): Promise<void> {
 
   await addMissingColumns(env);
   await repairStaffTables(env);
+  await seedStaffDefaults(env);
+}
+
+/**
+ * The teacher's existing sign-in details, carried over from the previous database:
+ * the admin account is admin/admin and the teacher password is 112233.
+ * INSERT OR IGNORE leaves anything the teacher changes later untouched.
+ */
+const STAFF_SEED_STATEMENTS = [
+  `INSERT OR IGNORE INTO platform_admins (id, name, job_title, username, password, is_super_admin, permissions_json, created_at) VALUES ('admin-root', 'مستر حمادة معتوق', 'المسؤول الأعلى — القيمة المطلقة', 'admin', 'admin', 1, '["*"]', '2026-11-27')`,
+  `INSERT OR IGNORE INTO teacher_account (id, name, password, updated_at) VALUES ('teacher-1', 'مستر حمادة معتوق', '112233', '2026-11-27')`,
+  `INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('teacher_password', '112233')`,
+];
+
+async function seedStaffDefaults(env: Env): Promise<void> {
+  for (const statement of STAFF_SEED_STATEMENTS) {
+    await env.DB.prepare(statement).run();
+  }
 }
 
 /**

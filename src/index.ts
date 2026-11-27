@@ -5,6 +5,7 @@ import { handleConfig } from './routes/config';
 import { handleHealth } from './routes/health';
 import { ensureSchema } from './data/ensureSchema';
 import { handleDb } from './routes/db';
+import { handleUpload } from './routes/upload';
 
 async function route(request: Request, env: Env, pathname: string): Promise<Response> {
   const method = request.method;
@@ -13,6 +14,7 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
   if (pathname === '/api/config' && method === 'GET') return handleConfig(env);
   if (pathname.startsWith('/api/auth/')) return handleAuth(request, env, pathname);
   if (pathname === '/api/db') return handleDb(request, env);
+  if (pathname === '/api/upload') return handleUpload(request, env);
 
   throw new HttpError(404, 'not_found', `No route for ${method} ${pathname}`);
 }

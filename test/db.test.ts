@@ -51,7 +51,7 @@ describe('data endpoint', () => {
   });
 
   it('refuses arbitrary reads from a stranger', async () => {
-    const res = await run('SELECT id, account_status FROM students WHERE phone = ? LIMIT 1', ['01000000099']);
+    const res = await run('SELECT * FROM ai_conversations WHERE student_id = ? ORDER BY rowid DESC', ['stu_stranger']);
     expect(res.status).toBe(401);
   });
 
@@ -80,7 +80,7 @@ describe('data endpoint', () => {
   });
 
   it('never exposes the teacher password or the gate code', async () => {
-    await env.DB.prepare('INSERT INTO platform_settings (key, value) VALUES (?, ?)')
+    await env.DB.prepare('INSERT OR REPLACE INTO platform_settings (key, value) VALUES (?, ?)')
       .bind('teacher_password', 'super-secret')
       .run();
     const res = await run('SELECT key, value FROM platform_settings WHERE key != ?', ['']);
