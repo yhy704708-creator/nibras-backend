@@ -20,7 +20,7 @@ ENVIRONMENT = "production"
 # plan. On Workers Paid raise this to 100000 (stronger hashing, no CPU worry).
 PBKDF2_ITERATIONS = "10000"
 # Origins allowed to call this API with credentials (the Pages frontend).
-ALLOWED_ORIGINS = "https://core.kz.ci,https://app.core.kz.ci,http://localhost:5173,http://localhost:3000"
+ALLOWED_ORIGINS = "https://al-nebras.xyz.ci,https://www.al-nebras.xyz.ci,http://localhost:5173,http://localhost:3000"
 # Existing AI endpoint, kept as the fallback. Exposed to the frontend via /api/config.
 AI_FALLBACK_URL = "https://fragrant-mouse-e9f8.de8l9av9l.workers.dev"
 AI_FALLBACK_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
