@@ -7,6 +7,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   AI_FALLBACK_URL?: string;
   AI_FALLBACK_MODEL?: string;
+  AUTO_MIGRATE?: string;
 }
 
 export type Role = 'student' | 'teacher' | 'admin';

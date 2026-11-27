@@ -3,9 +3,9 @@ import { HttpError, errorResponse, preflight, withCors } from './lib/http';
 import { handleAuth } from './routes/auth';
 import { handleConfig } from './routes/config';
 import { handleHealth } from './routes/health';
+import { ensureSchema } from './data/ensureSchema';
 
-async function route(request: Request, env: Env): Promise<Response> {
-  const { pathname } = new URL(request.url);
+async function route(request: Request, env: Env, pathname: string): Promise<Response> {
   const method = request.method;
 
   if (pathname === '/api/health' && method === 'GET') return handleHealth(env);
@@ -19,8 +19,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') return preflight(request, env);
 
+    const { pathname } = new URL(request.url);
+
     try {
-      const response = await route(request, env);
+      // Health must stay a pure reachability check, so it skips the schema work.
+      if (pathname !== '/api/health') await ensureSchema(env);
+
+      const response = await route(request, env, pathname);
       return withCors(response, request, env);
     } catch (error) {
       if (error instanceof HttpError) {
