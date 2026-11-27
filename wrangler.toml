@@ -7,12 +7,12 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "nibras"
-database_id = "PASTE_D1_DATABASE_ID_HERE"
+database_id = "75cea1c9-46d1-47bb-8be3-591282e8dfef"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "KV"
-id = "PASTE_KV_NAMESPACE_ID_HERE"
+id = "e8391fbf66e948ceb38ba91ee36968d2"
 
 [vars]
 ENVIRONMENT = "production"
