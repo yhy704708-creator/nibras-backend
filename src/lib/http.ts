@@ -30,17 +30,27 @@ function allowedOrigins(env: Env): string[] {
     .filter(Boolean);
 }
 
+/** Cloudflare Pages preview deployments of this project. */
+const PAGES_PREVIEW = /^https:\/\/[a-z0-9-]+\.pages\.dev$/;
+
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  return allowedOrigins(env).includes(origin) || PAGES_PREVIEW.test(origin);
+}
+
 /** Exact-origin CORS. Credentials are allowed, so we never reflect arbitrary origins. */
 export function corsHeaders(request: Request, env: Env): Headers {
   const headers = new Headers();
   const origin = request.headers.get('Origin');
-  if (origin && allowedOrigins(env).includes(origin)) {
+  if (origin && isAllowedOrigin(origin, env)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Vary', 'Origin');
   }
   headers.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Content-Type');
+  // The browser sends the signed token in an Authorization header, so it has to
+  // survive the preflight. Anything the caller actually asks for is echoed back.
+  const requested = request.headers.get('Access-Control-Request-Headers');
+  headers.set('Access-Control-Allow-Headers', requested && requested.trim() ? requested : 'Content-Type, Authorization');
   headers.set('Access-Control-Max-Age', '86400');
   return headers;
 }

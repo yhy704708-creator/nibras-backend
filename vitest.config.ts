@@ -13,7 +13,7 @@ export default defineWorkersConfig(async () => {
             bindings: {
               TEST_MIGRATIONS: migrations,
               JWT_SECRET: 'test-secret-that-is-long-enough-for-hmac',
-              ALLOWED_ORIGINS: 'http://localhost:5173',
+              ALLOWED_ORIGINS: 'http://localhost:5173,https://al-nebras.xyz.ci',
               AI_FALLBACK_URL: 'https://fallback.example.workers.dev',
               AI_FALLBACK_MODEL: '@cf/qwen/qwen3-30b-a3b-fp8',
             },
