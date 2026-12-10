@@ -25,7 +25,7 @@ describe('defaults carried over from the old database', () => {
     expect(res.status).toBe(200);
   });
 
-  it('lets a brand new student sign in straight away', async () => {
+  it('allows login but keeps new students pending access review by default', async () => {
     const created = await post('/api/auth/register', {
       fullName: 'طالب جديد',
       gender: 'female',
@@ -41,7 +41,7 @@ describe('defaults carried over from the old database', () => {
     const login = await post('/api/auth/login', { phone: '01000000311', password: 'TestPassword123' });
     expect(login.status).toBe(200);
     const body = (await login.json()) as any;
-    expect(body.student.accountStatus).toBe('active');
+    expect(body.student.accountStatus).toBe('pending_approval');
   });
 
   it('refuses an upload without a signed-in user', async () => {

@@ -1,4 +1,4 @@
-name = "nibras-api"
+name = "nibras-backend"
 main = "src/index.ts"
 compatibility_date = "2025-10-11"
 workers_dev = true

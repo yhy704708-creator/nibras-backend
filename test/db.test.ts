@@ -10,7 +10,7 @@ function body(phone = '01000000099') {
     phone,
     parentPhone: '01100000099',
     password: 'TestPassword123',
-    attendanceType: 'in_person',
+    attendanceType: 'online_only',
     stageId: 'secondary',
     gradeId: 'sec-3',
   };
@@ -68,6 +68,22 @@ describe('data endpoint', () => {
     const second = await signUp('01000000102');
     const res = await run('SELECT * FROM student_session_progress WHERE student_id = ?', [second.id], first.token);
     expect(res.status).toBe(403);
+  });
+
+  it('prevents a student from approving their own account or granting paid access', async () => {
+    const { token, id } = await signUp('01000000103');
+    const approval = await run('UPDATE students SET account_status = ? WHERE id = ?', ['approved', id], token);
+    const paid = await run('UPDATE students SET subscription_paid = ? WHERE id = ?', [1, id], token);
+    expect(approval.status).toBe(403);
+    expect(paid.status).toBe(403);
+  });
+
+  it('prevents a student from approving or deleting their payment request', async () => {
+    const { token, id } = await signUp('01000000104');
+    const approve = await run('UPDATE payment_requests SET status = ?, rejection_reason = ?, updated_at = ? WHERE id = ?', ['approved', null, 'now', 'pr-self'], token);
+    const remove = await run('DELETE FROM payment_requests WHERE student_id = ?', [id], token);
+    expect(approve.status).toBe(403);
+    expect(remove.status).toBe(403);
   });
 
   it('never returns a password hash to the browser', async () => {

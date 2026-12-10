@@ -3,7 +3,7 @@
 // more than once is harmless.
 export const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS platform_settings ( key TEXT PRIMARY KEY, value TEXT NOT NULL )`,
-  `CREATE TABLE IF NOT EXISTS students ( id TEXT PRIMARY KEY, full_name TEXT NOT NULL, gender TEXT NOT NULL, phone TEXT UNIQUE NOT NULL, parent_phone TEXT NOT NULL, password_hash TEXT NOT NULL, attendance_type TEXT NOT NULL, stage_id TEXT NOT NULL, grade_id TEXT NOT NULL, avatar_url TEXT, avatar_meta TEXT, bio TEXT, account_status TEXT NOT NULL DEFAULT 'pending_approval', subscription_paid INTEGER DEFAULT 0, payment_method TEXT, payment_reference TEXT, privacy_settings TEXT, student_plan TEXT, joined_at TEXT NOT NULL, last_active_at TEXT NOT NULL )`,
+  `CREATE TABLE IF NOT EXISTS students ( id TEXT PRIMARY KEY, full_name TEXT NOT NULL, gender TEXT NOT NULL, phone TEXT UNIQUE NOT NULL, parent_phone TEXT NOT NULL, password_hash TEXT NOT NULL, attendance_type TEXT NOT NULL, stage_id TEXT NOT NULL, grade_id TEXT NOT NULL, avatar_url TEXT, avatar_meta TEXT, bio TEXT, account_status TEXT NOT NULL DEFAULT 'pending_approval', rejection_reason TEXT, subscription_paid INTEGER DEFAULT 0, subscription_starts_at TEXT, subscription_expires_at TEXT, payment_method TEXT, payment_reference TEXT, privacy_settings TEXT, student_plan TEXT, device_fingerprint TEXT, is_device_banned INTEGER DEFAULT 0, joined_at TEXT NOT NULL, last_active_at TEXT NOT NULL )`,
   `CREATE INDEX IF NOT EXISTS idx_students_grade ON students (grade_id)`,
   `CREATE INDEX IF NOT EXISTS idx_students_status ON students (account_status)`,
   `CREATE TABLE IF NOT EXISTS session_slots ( id TEXT PRIMARY KEY, grade_id TEXT NOT NULL, day_id TEXT NOT NULL, day_label TEXT NOT NULL, time_label TEXT NOT NULL, location_label TEXT NOT NULL, session_title TEXT NOT NULL, created_at TEXT NOT NULL )`,
@@ -36,6 +36,7 @@ export const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS forum_posts ( id TEXT PRIMARY KEY, grade_id TEXT NOT NULL, visibility_scope TEXT NOT NULL, author_gender TEXT NOT NULL, author_name TEXT NOT NULL, author_role TEXT NOT NULL, is_anonymous INTEGER DEFAULT 0, branch TEXT NOT NULL, title TEXT, content TEXT NOT NULL, attachment_json TEXT, created_at TEXT NOT NULL, likes_count INTEGER DEFAULT 0, is_pinned INTEGER DEFAULT 0 )`,
   `CREATE INDEX IF NOT EXISTS idx_forum_posts_grade_scope ON forum_posts (grade_id, visibility_scope, created_at)`,
   `CREATE TABLE IF NOT EXISTS forum_comments ( id TEXT PRIMARY KEY, post_id TEXT NOT NULL, parent_comment_id TEXT, author_name TEXT NOT NULL, author_role TEXT NOT NULL, is_anonymous INTEGER DEFAULT 0, content TEXT NOT NULL, created_at TEXT NOT NULL )`,
+  `CREATE TABLE IF NOT EXISTS audit_log ( id TEXT PRIMARY KEY, admin_id TEXT NOT NULL, admin_name TEXT NOT NULL, action TEXT NOT NULL, target_type TEXT, target_id TEXT, details TEXT, created_at TEXT NOT NULL )`,
   `CREATE INDEX IF NOT EXISTS idx_forum_comments_post ON forum_comments (post_id, created_at)`,
   `CREATE TABLE IF NOT EXISTS teacher_account ( id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL, updated_at TEXT NOT NULL )`,
   `CREATE TABLE IF NOT EXISTS ai_conversations ( id TEXT PRIMARY KEY, student_id TEXT NOT NULL, title TEXT NOT NULL, is_archived INTEGER DEFAULT 0, messages_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )`,

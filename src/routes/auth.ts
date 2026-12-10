@@ -148,6 +148,17 @@ async function register(request: Request, env: Env): Promise<Response> {
   const paymentReference = optionalString(body.paymentReference, 'paymentReference', 200);
   const groupId = optionalString(body.groupId, 'groupId', 120);
 
+  if (attendanceType === 'in_person') {
+    if (!groupId) {
+      throw new HttpError(422, 'group_required', 'Choose an in-person class group');
+    }
+    const group = await env.DB.prepare('SELECT id FROM class_groups WHERE id = ? AND grade_id = ?')
+      .bind(groupId, gradeId).first();
+    if (!group) {
+      throw new HttpError(422, 'group_unavailable', 'The selected group is unavailable for this grade');
+    }
+  }
+
   const existing = await env.DB.prepare('SELECT id FROM students WHERE phone = ?').bind(phone).first();
   if (existing) {
     throw new HttpError(409, 'phone_taken', 'This phone number is already registered');
@@ -168,7 +179,7 @@ async function register(request: Request, env: Env): Promise<Response> {
     .bind(
       id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId,
       bio, avatarUrl, avatarMeta, paymentMethod, paymentReference, groupId,
-      autoApprovesStudents(env) ? 'active' : 'pending_approval',
+      autoApprovesStudents(env) ? 'approved' : 'pending_approval',
       groupId ? JSON.stringify({ ...JSON.parse(DEFAULT_STUDENT_PLAN), selectedSlotIds: [groupId] }) : DEFAULT_STUDENT_PLAN,
       timestamp, timestamp,
     )
@@ -186,12 +197,9 @@ async function register(request: Request, env: Env): Promise<Response> {
   );
 }
 
-/**
- * While the teacher has no approval screen, new students can go straight in.
- * Set AUTO_APPROVE_STUDENTS to "false" to restore the review queue.
- */
+/** Access review is on by default; opt-in auto-approval is an explicit deployment choice. */
 function autoApprovesStudents(env: Env): boolean {
-  return String(env.AUTO_APPROVE_STUDENTS ?? 'true').toLowerCase() !== 'false';
+  return String(env.AUTO_APPROVE_STUDENTS ?? 'false').toLowerCase() === 'true';
 }
 
 async function login(request: Request, env: Env): Promise<Response> {

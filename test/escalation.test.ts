@@ -13,7 +13,7 @@ async function register(phone: string) {
       phone,
       parentPhone: '01100000555',
       password: 'TestPassword123',
-      attendanceType: 'in_person',
+      attendanceType: 'online_only',
       stageId: 'secondary',
       gradeId: 'sec-3',
     }),

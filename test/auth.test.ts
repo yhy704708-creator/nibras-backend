@@ -16,7 +16,7 @@ function validBody(overrides: Record<string, unknown> = {}) {
     phone: uniquePhone(),
     parentPhone: '01111111111',
     password: 'correct-horse-battery',
-    attendanceType: 'in_person',
+    attendanceType: 'online_only',
     stageId: 'secondary',
     gradeId: 'sec-3',
     ...overrides,
@@ -67,7 +67,7 @@ describe('registration', () => {
 
     const body = (await res.json()) as any;
     expect(body.student.phone).toBe(payload.phone);
-    expect(body.student.accountStatus).toBe('active');
+    expect(body.student.accountStatus).toBe('pending_approval');
     expect(body.student.studentPlan).toMatchObject({ weeklySessionsCount: 1 });
 
     const setCookie = res.headers.get('Set-Cookie') || '';
@@ -81,6 +81,23 @@ describe('registration', () => {
       .first<{ password_hash: string }>();
     expect(row?.password_hash).toMatch(/^pbkdf2-sha256\$/);
     expect(row?.password_hash).not.toContain(payload.password);
+  });
+
+  it('requires and validates an in-person group before creating the account', async () => {
+    const missing = await post('/api/auth/register', validBody({ attendanceType: 'in_person' }));
+    expect(missing.status).toBe(422);
+    expect(((await missing.json()) as any).error.code).toBe('group_required');
+
+    const unavailable = await post('/api/auth/register', validBody({ attendanceType: 'in_person', groupId: 'no-such-group' }));
+    expect(unavailable.status).toBe(422);
+    expect(((await unavailable.json()) as any).error.code).toBe('group_unavailable');
+
+    await env.DB.prepare(`INSERT INTO class_groups (id, name, stage_id, grade_id, primary_location, sessions_per_week, schedules_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind('test-group-sec3', 'مجموعة اختبار', 'secondary', 'sec-3', 'قاعة الاختبار', 1, '[]', new Date().toISOString())
+      .run();
+    const valid = await post('/api/auth/register', validBody({ attendanceType: 'in_person', groupId: 'test-group-sec3' }));
+    expect(valid.status).toBe(201);
+    expect(((await valid.json()) as any).student.accountStatus).toBe('pending_approval');
   });
 
   it('rejects a duplicate phone number', async () => {

@@ -37,8 +37,9 @@ POST /api/auth/logout         revoke this session
 GET  /api/auth/me             current student
 ```
 
-Everything else (groups, lessons, assignments, exams, attendance, payments,
-forum, admin) is next and follows the same shape.
+The current frontend also uses the guarded `/api/db` endpoint for allowlisted platform statements. Student registration now defaults to `pending_approval`; `AUTO_APPROVE_STUDENTS=true` is an explicit opt-in override. In-person registrations must provide a valid `groupId` for the selected `gradeId`; online-only registrations do not require one. Payment decisions update subscription entitlement only and must not change account-access approval.
+
+Everything else (dedicated group, lesson, assignment, exam, attendance, payment, forum moderation, and admin APIs) is still pending and follows the same shape.
 
 ## First-time setup
 

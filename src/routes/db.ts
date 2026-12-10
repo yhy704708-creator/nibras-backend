@@ -95,6 +95,31 @@ function assertTableAllowed(statement: string, role: DbRole | null): void {
   }
 }
 
+/** The allowlist is not an authorization policy: students may update safe profile
+ * fields, but cannot approve their account, grant themselves paid access, or
+ * decide a payment request. */
+function assertStudentWriteAllowed(statement: string, role: DbRole | null): void {
+  if (role !== 'student') return;
+
+  const normalized = normalize(statement);
+  const studentUpdate = normalized.match(/^UPDATE students SET (.+?) WHERE /i);
+  if (studentUpdate) {
+    const assignments = studentUpdate[1];
+    if (/\b(account_status|role|password_hash)\s*=/i.test(assignments)) {
+      throw new HttpError(403, 'forbidden', 'Students cannot change account access or credentials');
+    }
+    const paidAssignment = assignments.match(/\bsubscription_paid\s*=\s*([^,]+)/i);
+    if (paidAssignment && paidAssignment[1].trim() !== '0') {
+      throw new HttpError(403, 'forbidden', 'Students cannot grant or alter paid access');
+    }
+  }
+
+  if (/^UPDATE payment_requests SET status\s*=/i.test(normalized) ||
+      /^DELETE FROM payment_requests\b/i.test(normalized)) {
+    throw new HttpError(403, 'forbidden', 'Students cannot review or delete payment requests');
+  }
+}
+
 export async function handleDb(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Use POST');
 
@@ -125,6 +150,7 @@ export async function handleDb(request: Request, env: Env): Promise<Response> {
   }
 
   assertTableAllowed(statement, (user?.role as DbRole) ?? null);
+  assertStudentWriteAllowed(statement, (user?.role as DbRole) ?? null);
 
   // A student may only reference their own record, never another student's id.
   if (user?.role === 'student') {

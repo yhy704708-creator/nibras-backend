@@ -21,7 +21,7 @@ async function student(phone: string, password = 'TestPassword123') {
     phone,
     parentPhone: '01100000077',
     password,
-    attendanceType: 'in_person',
+    attendanceType: 'online_only',
     stageId: 'secondary',
     gradeId: 'sec-3',
   });
