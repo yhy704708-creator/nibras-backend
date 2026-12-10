@@ -47,4 +47,8 @@ export const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS platform_admins ( id TEXT PRIMARY KEY, name TEXT NOT NULL, job_title TEXT NOT NULL, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, is_super_admin INTEGER DEFAULT 0, permissions_json TEXT NOT NULL, permission_grants_json TEXT, created_at TEXT NOT NULL, updated_at TEXT )`,
   `CREATE TABLE IF NOT EXISTS class_groups ( id TEXT PRIMARY KEY, name TEXT NOT NULL, stage_id TEXT NOT NULL, grade_id TEXT NOT NULL, primary_location TEXT NOT NULL, sessions_per_week INTEGER NOT NULL DEFAULT 1, schedules_json TEXT NOT NULL, max_capacity INTEGER, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT )`,
   `CREATE INDEX IF NOT EXISTS idx_class_groups_grade ON class_groups (grade_id)`,
+  `CREATE TABLE IF NOT EXISTS forum_moderators ( id TEXT PRIMARY KEY, student_id TEXT NOT NULL, assigned_by TEXT NOT NULL, permissions TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL )`,
+  `CREATE INDEX IF NOT EXISTS idx_forum_moderators_student ON forum_moderators (student_id)`,
+  `CREATE TABLE IF NOT EXISTS ai_usage ( id TEXT PRIMARY KEY, student_id TEXT NOT NULL, model_id TEXT NOT NULL, tokens_used INTEGER NOT NULL, request_count INTEGER DEFAULT 1, month_year TEXT NOT NULL, created_at TEXT NOT NULL )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_usage_student ON ai_usage (student_id, month_year)`,
 ];

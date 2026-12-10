@@ -38,7 +38,8 @@ const DEFAULT_STUDENT_PLAN = JSON.stringify({
 
 const STUDENT_COLUMNS = `id, full_name, gender, phone, parent_phone, attendance_type,
   stage_id, grade_id, avatar_url, avatar_meta, bio, account_status, subscription_paid,
-  payment_method, payment_reference, privacy_settings, student_plan, joined_at, last_active_at`;
+  payment_method, payment_reference, privacy_settings, student_plan, joined_at, last_active_at,
+  group_id, rejection_reason, subscription_starts_at, subscription_expires_at, is_device_banned`;
 
 export interface StudentDto {
   id: string;
@@ -54,6 +55,11 @@ export interface StudentDto {
   bio: string | null;
   accountStatus: string;
   subscriptionPaid: boolean;
+  subscriptionStartsAt: string | null;
+  subscriptionExpiresAt: string | null;
+  groupId: string | null;
+  rejectionReason: string | null;
+  isDeviceBanned: boolean;
   paymentMethod: string | null;
   paymentReference: string | null;
   privacySettings: unknown;
@@ -86,6 +92,11 @@ export function toStudentDto(row: Record<string, any>): StudentDto {
     bio: row.bio ?? null,
     accountStatus: String(row.account_status),
     subscriptionPaid: Number(row.subscription_paid) === 1,
+    subscriptionStartsAt: row.subscription_starts_at ? String(row.subscription_starts_at) : null,
+    subscriptionExpiresAt: row.subscription_expires_at ? String(row.subscription_expires_at) : null,
+    groupId: row.group_id ? String(row.group_id) : null,
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
+    isDeviceBanned: Number(row.is_device_banned) === 1,
     paymentMethod: row.payment_method ?? null,
     paymentReference: row.payment_reference ?? null,
     privacySettings: parseJsonColumn(row.privacy_settings),
@@ -164,6 +175,15 @@ async function register(request: Request, env: Env): Promise<Response> {
     throw new HttpError(409, 'phone_taken', 'This phone number is already registered');
   }
 
+  // Check if device fingerprint is banned
+  const deviceFingerprint = typeof body.deviceFingerprint === 'string' ? body.deviceFingerprint.trim() : null;
+  if (deviceFingerprint) {
+    const bannedDevice = await env.DB.prepare('SELECT id FROM students WHERE device_fingerprint = ? AND is_device_banned = 1').bind(deviceFingerprint).first();
+    if (bannedDevice) {
+      throw new HttpError(403, 'device_banned', 'This device is banned from creating new accounts. Please contact support.');
+    }
+  }
+
   const iterations = iterationsFromEnv(env.PBKDF2_ITERATIONS);
   const passwordHash = await hashPassword(password, iterations);
   const id = newId('stu');
@@ -173,14 +193,15 @@ async function register(request: Request, env: Env): Promise<Response> {
     `INSERT INTO students (id, full_name, gender, phone, parent_phone, password_hash,
       attendance_type, stage_id, grade_id, bio, avatar_url, avatar_meta, payment_method,
       payment_reference, group_id, account_status, subscription_paid,
-      student_plan, joined_at, last_active_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      student_plan, device_fingerprint, joined_at, last_active_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
   )
     .bind(
       id, fullName, gender, phone, parentPhone, passwordHash, attendanceType, stageId, gradeId,
       bio, avatarUrl, avatarMeta, paymentMethod, paymentReference, groupId,
       autoApprovesStudents(env) ? 'approved' : 'pending_approval',
       groupId ? JSON.stringify({ ...JSON.parse(DEFAULT_STUDENT_PLAN), selectedSlotIds: [groupId] }) : DEFAULT_STUDENT_PLAN,
+      deviceFingerprint,
       timestamp, timestamp,
     )
     .run();
@@ -227,6 +248,17 @@ async function login(request: Request, env: Env): Promise<Response> {
 
   if (row.account_status === 'rejected') {
     throw new HttpError(403, 'account_blocked', 'This account has been blocked by the platform');
+  }
+
+  // Check device ban
+  if (row.is_device_banned) {
+    throw new HttpError(403, 'device_banned', 'This device has been banned from the platform. Please contact support.');
+  }
+
+  // Record device fingerprint if provided
+  const deviceFingerprint = typeof body.deviceFingerprint === 'string' ? body.deviceFingerprint.trim() : null;
+  if (deviceFingerprint) {
+    await env.DB.prepare('UPDATE students SET device_fingerprint = ? WHERE id = ?').bind(deviceFingerprint, row.id).run();
   }
 
   await clearLoginFailures(env, phone);

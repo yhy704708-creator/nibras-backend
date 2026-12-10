@@ -121,6 +121,15 @@ export const ALLOWED_STATEMENTS: ReadonlySet<string> = new Set([
   `UPDATE students SET subscription_paid = 1, subscription_starts_at = ?, subscription_expires_at = ? WHERE id = ?`,
   `UPDATE students SET subscription_paid = ? WHERE id = ?`,
   `UPDATE teacher_message_reactions SET emoji = ? WHERE id = ?`,
+  `UPDATE students SET is_device_banned = 1 WHERE id = ?`,
+  `UPDATE students SET is_device_banned = 0 WHERE id = ?`,
+  `INSERT INTO audit_log (id, admin_id, admin_name, action, target_type, target_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  `SELECT * FROM audit_log ORDER BY created_at DESC LIMIT 100`,
+  `INSERT INTO forum_moderators (id, student_id, assigned_by, permissions, scope, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  `DELETE FROM forum_moderators WHERE id = ?`,
+  `SELECT * FROM forum_moderators ORDER BY created_at DESC`,
+  `INSERT INTO ai_usage (id, student_id, model_id, tokens_used, request_count, month_year, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)`,
+  `SELECT COALESCE(SUM(tokens_used), 0) as total_tokens, COALESCE(SUM(request_count), 0) as total_requests FROM ai_usage WHERE student_id = ? AND month_year = ?`,
 ]);
 // Audit Log Statements (added for admin action tracking)
 export const AUDIT_STATEMENTS = [
